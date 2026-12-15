@@ -104,3 +104,16 @@ python -m pytest tests/test_data_integrity.py
 ## License
 
 MIT License
+
+## Demo UI
+
+A dashboard page at `/dashboard` shows the devices registered on the contract, the latest readings with transaction hash, block number and IPFS CID, a check mark when the JSON read back from IPFS hashes to the `dataHash` stored on-chain, and a live count of on-chain records. It reads only from the contract and IPFS through new read-only endpoints under `/api/dashboard/` (`summary`, `devices`, `readings`); nothing is stored in a database.
+
+```sh
+# with Ganache, a local IPFS daemon and the deployed contract running, and the usual env vars set:
+uvicorn app.main:app --port 8000
+python iot_device/device_simulator.py        # in another terminal, after `init_device` and setting DEVICE_ID / PRIVATE_KEY_PATH
+# open http://127.0.0.1:8000/dashboard
+```
+
+The owner account must have called `registerDevice` for the backend account once, because the backend writes records on behalf of the device. The device key is created with `python iot_device/device_simulator.py init_device` and is never committed.

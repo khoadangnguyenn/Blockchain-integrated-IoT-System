@@ -1,12 +1,14 @@
 import logging
 import uvicorn
+from pathlib import Path
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from starlette.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 load_dotenv()
 
 # some fuctions we should have
-from app.routes import iot
+from app.routes import iot, dashboard
 from app.config import init_config
 
 # logging configuration
@@ -38,6 +40,14 @@ def create_app() -> FastAPI:
     # include all routes from iot.router in the main app with new prefix 
     app.include_router(iot.router, prefix="/api/iot", tags=["IoT Devices"])
    
+
+    # read-only endpoints for the dashboard page
+    app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
+
+    # dashboard page (demo-ui/index.html)
+    @app.get("/dashboard", include_in_schema=False)
+    def dashboard_page():
+        return FileResponse(Path(__file__).resolve().parent.parent / "demo-ui" / "index.html")
 
     # api homepage (root endpoint)
     @app.get("/")

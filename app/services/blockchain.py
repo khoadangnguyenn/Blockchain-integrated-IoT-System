@@ -138,3 +138,54 @@ class BlockchainService:
         except Exception as e:
             logger.error(f"An error occurred calling {function_name}: {e}")
             return None
+
+    # ---- Read-only helpers used by the dashboard (view calls and event logs, no transactions) ----
+
+    def get_summary(self) -> Dict[str, Any]:
+        return {
+            "contract_address": self.config.contract_address,
+            "chain_id": self.w3.eth.chain_id,
+            "latest_block": self.w3.eth.block_number,
+            "total_data_records": self.contract.functions.getTotalDataRecords().call(),
+            "total_devices": self.contract.functions.getTotalDevices().call(),
+        }
+
+    def get_registered_devices(self) -> List[Dict[str, Any]]:
+        devices = []
+        total = self.contract.functions.getTotalDevices().call()
+        for i in range(total):
+            address = self.contract.functions.registeredDevices(i).call()
+            did, _public_key, controller, timestamp, is_active, metadata = self.contract.functions.devices(address).call()
+            devices.append({
+                "did": did,
+                "address": address,
+                "controller": controller,
+                "registered_at": timestamp,
+                "is_active": is_active,
+                "metadata": metadata,
+                "record_count": len(self.contract.functions.getDeviceDataHashes(address).call()),
+            })
+        return devices
+
+    def get_data_records(self, limit: int) -> List[Dict[str, Any]]:
+        """Newest-first on-chain data records with the tx hash and block of the DataStored event that created each."""
+        total = self.contract.functions.getTotalDataRecords().call()
+        # storeDataHash appends to allDataHashes and emits DataStored once per record, so log i belongs to record i.
+        logs = self.contract.events.DataStored.get_logs(fromBlock=0)
+        records = []
+        for i in range(total - 1, max(total - limit, 0) - 1, -1):
+            cid = self.contract.functions.allDataHashes(i).call()
+            _cid, data_type, device, timestamp, data_hash, is_valid = self.contract.functions.dataRecords(cid).call()
+            log = logs[i] if i < len(logs) else None
+            records.append({
+                "index": i,
+                "ipfs_cid": cid,
+                "data_type": data_type,
+                "device_address": device,
+                "timestamp": timestamp,
+                "data_hash": "0x" + data_hash.hex(),
+                "is_valid": is_valid,
+                "tx_hash": log["transactionHash"].hex() if log else None,
+                "block_number": log["blockNumber"] if log else None,
+            })
+        return records
