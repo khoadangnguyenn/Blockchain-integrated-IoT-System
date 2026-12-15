@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IoT Blockchain Dashboard</title>
+<style>
+  :root { --accent:#5b3fd1; --bg:#f7f7fa; --card:#fff; --line:#e4e4ec; --muted:#6b7280; --ok:#0a8a4a; --bad:#c62828; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:#15151f; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  header { padding:24px 32px 8px; display:flex; flex-wrap:wrap; gap:8px 16px; align-items:baseline; justify-content:space-between; }
+  h1 { margin:0; font-size:22px; }
+  .sub { color:var(--muted); font-size:13px; }
+  main { padding:16px 32px 40px; }
+  .stats { display:grid; gap:16px; grid-template-columns:repeat(4,1fr); }
+  .stat, .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 20px; }
+  .stat .n { font-size:40px; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .stat .l { color:var(--muted); font-size:13px; }
+  .panel { margin-top:20px; overflow-x:auto; }
+  .panel h2 { margin:0 0 12px; font-size:15px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--muted); font-weight:600; padding:6px 10px 6px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td { padding:9px 10px 9px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
+  tr:last-child td { border-bottom:0; }
+  .mono { font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+  .ok { color:var(--ok); font-weight:700; font-size:18px; } .bad { color:var(--bad); font-weight:700; }
+  .chip { display:inline-block; background:#eeeaff; color:var(--accent); border-radius:999px; padding:3px 10px; font-size:12px; margin:0 6px 4px 0; }
+  .temp { font-weight:700; font-size:15px; }
+  .err { color:var(--bad); font-size:13px; }
+  .new { animation:flash 1.6s ease-out; }
+  @keyframes flash { from { background:#eeeaff; } to { background:transparent; } }
+  @media (max-width:700px){
+    header { padding:16px 16px 4px; } main { padding:12px 16px 32px; }
+    .stats { grid-template-columns:1fr 1fr; gap:10px; } .stat { padding:12px 14px; } .stat .n { font-size:30px; }
+    table, thead, tbody, tr, td { display:block; width:100%; } thead { display:none; }
+    td { border:0; padding:2px 0; white-space:normal; word-break:break-all; }
+    td::before { content:attr(data-l) ": "; color:var(--muted); }
+    tr { border-bottom:1px solid var(--line); padding:10px 0; } tr:last-child { border-bottom:0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>IoT Blockchain Dashboard</h1>
+  <div class="sub" id="chain">Connecting...</div>
+</header>
+<main>
+  <div class="stats">
+    <div class="stat"><div class="n" id="records">-</div><div class="l">on-chain data records</div></div>
+    <div class="stat"><div class="n" id="devices">-</div><div class="l">devices registered on-chain</div></div>
+    <div class="stat"><div class="n" id="block">-</div><div class="l">latest block</div></div>
+    <div class="stat"><div class="n" id="verified">-</div><div class="l">readings verified via IPFS (shown)</div></div>
+  </div>
+  <div class="panel">
+    <h2>Registered devices</h2>
+    <table><thead><tr><th>Device ID (DID)</th><th>On-chain address</th><th>Status</th><th>Records</th></tr></thead><tbody id="devTable"></tbody></table>
+    <div style="margin-top:10px" class="sub">Registered with the API (can sign uploads): <span id="apiDevs">-</span></div>
+  </div>
+  <div class="panel">
+    <h2>Latest readings (newest first)</h2>
+    <div class="err" id="err"></div>
+    <table><thead><tr><th>#</th><th>Temp</th><th>Humidity</th><th>Transaction hash</th><th>Block</th><th>IPFS CID</th><th>IPFS matches chain</th></tr></thead><tbody id="rdTable"></tbody></table>
+    <div class="sub" style="margin-top:8px">The check mark means: the JSON read back from IPFS for the CID hashes to the dataHash stored in the contract.</div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const short = (s, a = 10, b = 6) => s && s.length > a + b + 3 ? s.slice(0, a) + "..." + s.slice(-b) : s;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const seen = new Set(); let didByAddr = {};
+async function get(path) { const r = await fetch("/api/dashboard/" + path); if (!r.ok) throw new Error(path + " " + r.status); return r.json(); }
+async function tick() {
+  try {
+    const [sum, dev, rd] = await Promise.all([get("summary"), get("devices"), get("readings?limit=20")]);
+    $("err").textContent = "";
+    $("chain").textContent = `Local chain ${sum.chain_id} - contract ${short(sum.contract_address, 8, 6)} - polling every 2 s`;
+    $("records").textContent = sum.total_data_records; $("devices").textContent = sum.total_devices; $("block").textContent = sum.latest_block;
+    $("verified").textContent = rd.filter(r => r.ipfs_match).length + " / " + rd.length;
+    didByAddr = {}; dev.on_chain.forEach(d => didByAddr[d.address] = d.did);
+    $("devTable").innerHTML = dev.on_chain.map(d => `<tr><td data-l="Device"><b>${esc(d.did)}</b></td><td data-l="Address" class="mono" title="${esc(d.address)}">${esc(short(d.address, 8, 6))}</td><td data-l="Status">${d.is_active ? "active" : "inactive"}</td><td data-l="Records">${d.record_count}</td></tr>`).join("") || `<tr><td>No device registered on-chain yet</td></tr>`;
+    $("apiDevs").innerHTML = dev.api_registered.map(i => `<span class="chip">${esc(i)}</span>`).join("") || "none yet";
+    $("rdTable").innerHTML = rd.map(r => {
+      const d = r.ipfs_data || {}, fresh = !seen.has(r.ipfs_cid); seen.add(r.ipfs_cid);
+      return `<tr class="${fresh && seen.size > rd.length ? "new" : ""}"><td data-l="Record">${r.index}</td>
+        <td data-l="Temp" class="temp">${d.temperature != null ? d.temperature + " C" : "-"}</td><td data-l="Humidity">${d.humidity != null ? d.humidity + " %" : "-"}</td>
+        <td data-l="Tx" class="mono" title="${esc(r.tx_hash)}">${esc(short(r.tx_hash))}</td><td data-l="Block">${r.block_number}</td>
+        <td data-l="CID" class="mono" title="${esc(r.ipfs_cid)}">${esc(short(r.ipfs_cid, 8, 6))}</td>
+        <td data-l="IPFS check">${r.ipfs_match ? '<span class="ok">&#10003;</span>' : '<span class="bad">no match / unreadable</span>'}</td></tr>`;
+    }).join("") || `<tr><td>No readings on-chain yet. Start the device simulator.</td></tr>`;
+  } catch (e) { $("err").textContent = "Cannot read the backend: " + e.message; }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
